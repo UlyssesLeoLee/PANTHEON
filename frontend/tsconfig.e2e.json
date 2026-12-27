@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "paths": { "@playwright/test": ["./node_modules/@playwright/test"] }
+  },
+  "include": ["../tests/e2e/**/*.ts"]
+}

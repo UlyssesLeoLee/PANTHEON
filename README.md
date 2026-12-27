@@ -10,7 +10,7 @@
 
 - Next.js 16 / React 19 前端：数据库总览、SQL 编辑器、结果网格、基础 ER 图、表定义书、CSV 及 Markdown 导出。
 - Rust/Axum API：**SQLite** 实际数据库元数据读取、外键读取、单条只读查询、行数上限 1000、5 秒 SQLite progress 超时、Bearer Token、回环地址默认监听。
-- **PITHOS 原生只读支持**：直接读取 PITHOS（PolyDB V1）的 KV / Document WAL 存储，把每个 `<存储>/<命名空间>` 映射为一张表，前端无需改动。见下文「PITHOS 原生支持」。
+- **PITHOS 原生只读支持**：直接读取 PITHOS（PolyDB V1）的 KV / Document WAL 存储，把每个 `<存储>/<命名空间>` 映射为一张表，并提供专用的「PITHOS 数据」页面。见下文「PITHOS 原生支持」。
 - Tauri 2 桌面外壳源文件（**未打包验证**）；SQL API **需要单独启动**，桌面安装包/sidecar 未集成。
 - Rust UT + Playwright E2E 代码；CI 样例；可复制的 SQLite 示例数据库生成器。
 
@@ -27,6 +27,7 @@ PostgreSQL/MySQL/SQL Server/Oracle 驱动、PITHOS 关系型（实验性 Turso w
 ```powershell
 .\scripts\start-dev.ps1
 .\scripts\start-dev.ps1 -DbPath E:\PITHOS\data
+.\scripts\start-dev.ps1 -PithosDemo              # 生成并打开 PITHOS 示例数据
 .\scripts\start-dev.ps1 -DbPath .\data\pantheon-demo.db -Lean
 ```
 
@@ -63,6 +64,14 @@ $env:PANTHEON_DB_PATH="E:\PITHOS\data"     # PITHOS 数据目录（含 kv.wal / 
 cd backend; cargo run                        # 启动横幅会显示 backend: pithos
 ```
 
+连接 PITHOS 后，侧栏会出现「PITHOS 数据」页面：
+
+- **存储健康**：每个存储的有效键数、操作记录数、文件大小和历史数据占比（已被覆盖或删除的部分）；损坏时给出首个坏帧的字节偏移。
+- **键浏览器**：按命名空间和键前缀分页浏览，值可按 JSON、原文或 HEX 查看，并列出每次写入和删除。
+- **时间回看**：选中任一历史版本或日志记录，查看当时的数据。时间点是 WAL 字节偏移（WAL 不记录时间戳），与 `polydb-backup replay --to-offset` 含义相同。
+- **操作日志**：从最新一条开始向前翻阅原始 PUT / DELETE。
+- **备份与恢复**：生成可复制的 `polydb-backup` 命令；PANTHEON 不会执行它们。
+
 - **只读且无副作用**：只以只读方式打开 WAL，不创建文件、不追加、不调用 PITHOS 引擎；每次请求重新读取，PITHOS 之后写入的数据无需重启 PANTHEON 即可看到。目录自身没有 `*.wal` 时会回退到其 `data` 子目录（`polydb` 命令行的默认位置）。
 - **表映射**：每个存储文件（`kv.wal` → `kv`）的每个有活跃键的命名空间是一张表，名为 `<存储>/<命名空间>`，列为 `key`（TEXT，主键）和 `value`（BLOB；有效 UTF-8 显示为文本，否则显示 `[BLOB n bytes]`）。
 - **查询语法**（只读 SQL 子集，表名必须用双引号）：
@@ -74,7 +83,7 @@ cd backend; cargo run                        # 启动横幅会显示 backend: pi
   ```
 
   `LIKE` 只支持末尾单个 `%` 的字面前缀（`_` 按字面处理）；不支持 JOIN、ORDER BY、GROUP BY 和写入语句，不支持的语句会返回错误并附带语法说明。行数上限与 SQLite 相同（默认 200，最多 1000）。
-- **失败即停**：WAL 末尾截断、CRC 不一致、魔数错误等一律报错（错误信息包含文件名），不会跳过或修复。PITHOS 正在写入时可能短暂读到截断尾部，重试即可。
+- **失败即停**：WAL 末尾截断、CRC 不一致、魔数错误等一律报错（错误信息包含文件名），不会跳过或修复；「PITHOS 数据」页面仍可查看损坏位置之前的完整记录。PITHOS 正在写入时可能短暂读到截断尾部，重试即可。
 - **边界**：不支持 PITHOS 关系型（实验性 Turso worker）数据；单个 WAL 文件上限 256 MiB。PANTHEON 通过黄金夹具（由真实 `polydb` 生成的 WAL）校验与 PITHOS 写入格式的兼容性。
 
 ## 运行测试
