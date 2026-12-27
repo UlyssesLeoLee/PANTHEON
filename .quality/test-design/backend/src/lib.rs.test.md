@@ -2,7 +2,7 @@
 
 Source: `backend/src/lib.rs`
 
-Source-SHA256: `389e18c9715c8a6dcec95cc2b33d435701a31b4b1e1b6abe3ad79aad5647a0c1`
+Source-SHA256: `46ed5f2c6ad2906e316912aa9e35244f995359709715cbb9a6fcc1fcc99b4244`
 
 ## Test Strategy
 
@@ -29,6 +29,8 @@ Three levels. (1) Inline unit tests in `backend/src/lib.rs` for private helpers 
 | TC-015 | `blocking` given a closure that panics, and one that returns an `ApiError` | `ApiError::Database` containing `worker task failed`, and the original error passes through | `backend/src/lib.rs::tests::blocking_maps_worker_failures` |
 | TC-016 | Convert each `ApiError` variant to a response | Status 401, 403, 400, 400, 400 and body `{"error": "<message>"}` | `backend/src/lib.rs::tests::api_error_status_and_body` |
 | TC-017 | `/api/schema` against a PITHOS directory whose `kv.wal` holds a truncated frame | 400 and an error message that names `kv.wal`; the corrupt data is never skipped | `backend/tests/api_http.rs::pithos_corruption_is_reported_over_http` |
+| TC-018 | The four `/api/pithos/*` routes against the golden fixtures, including a path-like store name | Documented JSON fields, and 400 for the unknown store | `backend/tests/api_http.rs::pithos_tools_over_http` |
+| TC-019 | The same routes with a wrong token and on a SQLite backend | 401; then `null` for the overview and 400 for the others | `backend/tests/api_http.rs::pithos_tools_check_token_and_backend` |
 
 ## Boundary & Failure Cases
 

@@ -5,6 +5,7 @@ use std::{future::Future, path::{Path, PathBuf}, sync::Arc, time::Duration};
 use tower_http::cors::{AllowOrigin, CorsLayer};
 
 pub mod pithos;
+pub mod pithos_tools;
 
 /// Which kind of database the API serves. Both kinds are only ever read.
 #[derive(Debug, Clone)]
@@ -166,9 +167,25 @@ async fn query(State(s):State<Arc<AppState>>,headers:HeaderMap,Json(request):Jso
     let backend=s.backend.clone();
     Ok(Json(blocking(move||match backend{Backend::Sqlite(path)=>run_query(&path,&request.sql,request.limit),Backend::Pithos(path)=>pithos::run_query(&path,&request.sql,request.limit)}).await?))
 }
+async fn pithos_overview(State(s):State<Arc<AppState>>,headers:HeaderMap)->Result<Json<Option<pithos_tools::Overview>>,ApiError>{
+    require_token(&headers,&s)?;
+    // null tells the UI that the PITHOS tools do not apply to this backend.
+    let Backend::Pithos(path)=s.backend.clone() else {return Ok(Json(None))};
+    Ok(Json(Some(blocking(move||pithos_tools::overview(&path)).await?)))
+}
+/// Runs one PITHOS tool with its JSON request after the token and backend checks.
+async fn pithos_tool<R:Send+'static,T:Send+'static>(s:&AppState,headers:&HeaderMap,request:R,tool:fn(&Path,&R)->Result<T,ApiError>)->Result<Json<T>,ApiError>{
+    require_token(headers,s)?;
+    let Backend::Pithos(path)=s.backend.clone() else {return Err(ApiError::Unsupported("This endpoint needs a PITHOS database".into()))};
+    Ok(Json(blocking(move||tool(&path,&request)).await?))
+}
+async fn pithos_entries(State(s):State<Arc<AppState>>,headers:HeaderMap,Json(r):Json<pithos_tools::EntriesRequest>)->Result<Json<pithos_tools::EntriesPage>,ApiError>{pithos_tool(&s,&headers,r,pithos_tools::entries).await}
+async fn pithos_entry(State(s):State<Arc<AppState>>,headers:HeaderMap,Json(r):Json<pithos_tools::EntryRequest>)->Result<Json<pithos_tools::EntryDetail>,ApiError>{pithos_tool(&s,&headers,r,pithos_tools::entry).await}
+async fn pithos_log(State(s):State<Arc<AppState>>,headers:HeaderMap,Json(r):Json<pithos_tools::LogRequest>)->Result<Json<pithos_tools::LogPage>,ApiError>{pithos_tool(&s,&headers,r,pithos_tools::log).await}
 pub fn router(state:AppState,origin:&str)->Router {
     let origin:axum::http::HeaderValue=origin.parse().expect("PANTHEON_UI_ORIGIN must be a valid header value");
     Router::new().route("/health",get(health)).route("/api/schema",get(schema)).route("/api/query",post(query))
+        .route("/api/pithos/overview",get(pithos_overview)).route("/api/pithos/entries",post(pithos_entries)).route("/api/pithos/entry",post(pithos_entry)).route("/api/pithos/log",post(pithos_log))
         .layer(CorsLayer::new().allow_origin(AllowOrigin::exact(origin)).allow_headers([axum::http::header::AUTHORIZATION,axum::http::header::CONTENT_TYPE]).allow_methods([axum::http::Method::GET,axum::http::Method::POST]))
         .with_state(Arc::new(state))
 }

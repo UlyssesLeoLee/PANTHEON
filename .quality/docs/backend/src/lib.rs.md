@@ -2,7 +2,7 @@
 
 Source: `backend/src/lib.rs`
 
-Source-SHA256: `389e18c9715c8a6dcec95cc2b33d435701a31b4b1e1b6abe3ad79aad5647a0c1`
+Source-SHA256: `46ed5f2c6ad2906e316912aa9e35244f995359709715cbb9a6fcc1fcc99b4244`
 
 ## Responsibility
 
@@ -10,6 +10,7 @@ Source-SHA256: `389e18c9715c8a6dcec95cc2b33d435701a31b4b1e1b6abe3ad79aad5647a0c1
 
 - **Backend selection.** `Backend::detect` canonicalizes the configured path and classifies it. A directory is a PITHOS store root. A regular file with the extension `wal` (case-insensitive), or whose first four bytes are `PDB1`, is a single PITHOS WAL file. Any other regular file is a SQLite database. A path that does not exist is a configuration error.
 - **Endpoints.** `GET /health` is public. `GET /api/schema` and `POST /api/query` require `Authorization: Bearer <token>` and dispatch on the backend: SQLite requests use the existing read-only rusqlite path (`inspect_db`, `run_query`), PITHOS requests use `pithos::inspect` and `pithos::run_query`. Both backends return the same `Schema` and `QueryResponse` JSON.
+- **PITHOS tools.** `GET /api/pithos/overview` and `POST /api/pithos/{entries,entry,log}` require the same token and call `pithos_tools`. On a SQLite backend the overview is `null` and the others return 400. Keys travel in the request body, never in the URL.
 - **Blocking work.** Database access runs on tokio's blocking pool through `blocking`, so file reads never stall the async workers. A failed worker task becomes an `ApiError::Database`.
 - **Configuration.** `Settings::from_lookup` turns environment values into validated settings with explicit error text: `PANTHEON_DB_PATH` (required), `PANTHEON_API_TOKEN` (required, at least 24 characters), `PANTHEON_UI_ORIGIN` (default `http://localhost:3000`, must be a valid header value), `PANTHEON_API_BIND` (default `127.0.0.1:8788`).
 - **Lifecycle.** `serve` runs the router on a bound listener until a shutdown future completes, then stops gracefully. `run_with_shutdown` wires settings, bind, the startup banner and `serve`. `run` supplies the process environment and Ctrl+C as the shutdown signal.
@@ -18,7 +19,7 @@ Source-SHA256: `389e18c9715c8a6dcec95cc2b33d435701a31b4b1e1b6abe3ad79aad5647a0c1
 ## Dependencies
 
 - Crates: `axum` (router, extractors, `serve` with graceful shutdown), `tokio` (listener, `spawn_blocking`, `signal::ctrl_c`), `rusqlite` (SQLite), `serde`/`serde_json`, `tower-http` (CORS), `thiserror`.
-- Internal: `backend/src/pithos.rs` for the PITHOS adapter.
+- Internal: `backend/src/pithos.rs` for the PITHOS adapter and `backend/src/pithos_tools.rs` for its native tools.
 - Callers: `backend/src/main.rs` (calls `run`), the frontend (`frontend/app/page.tsx` consumes the JSON), and the tests in `backend/tests`.
 - Environment: the four `PANTHEON_*` variables above, read only through the injected lookup function.
 

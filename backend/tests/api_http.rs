@@ -130,3 +130,38 @@ fn settings(path: &Path, bind: &str) -> impl Fn(&str) -> Option<String> {
     let error = run_with_shutdown(settings(&fixtures(), &busy.local_addr().unwrap().to_string()), async {}).await.unwrap_err();
     assert!(error.contains("cannot bind"), "{error}");
 }
+async fn pithos_call(path: &Path, token: &str, tool: &str, request: Option<Value>) -> (StatusCode, Value) {
+    let uri = format!("/api/pithos/{tool}");
+    let builder = Request::builder().uri(uri).header(header::AUTHORIZATION, format!("Bearer {token}")).header(header::CONTENT_TYPE, "application/json");
+    let request = match request { Some(json) => builder.method(Method::POST).body(Body::from(json.to_string())), None => builder.body(Body::empty()) };
+    let response = app(path).oneshot(request.unwrap()).await.unwrap();
+    (response.status(), body(response).await)
+}
+#[tokio::test] async fn pithos_tools_over_http() {
+    let path = fixtures();
+    let (status, overview) = pithos_call(&path, TOKEN, "overview", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!((&overview["stores"][0]["model"], &overview["stores"][1]["model"]), (&json!("document"), &json!("kv")));
+    assert_eq!(overview["stores"][1]["damage"], Value::Null);
+    let (status, page) = pithos_call(&path, TOKEN, "entries", Some(json!({"store": "kv", "namespace": "app"}))).await;
+    assert_eq!((status, &page["total"]), (StatusCode::OK, &json!(2)));
+    assert_eq!((&page["entries"][0]["key"], &page["entries"][0]["preview"]), (&json!("user:1"), &json!("Ada Lovelace")));
+    let (_, entry) = pithos_call(&path, TOKEN, "entry", Some(json!({"store": "kv", "namespace": "app", "key": "user:1"}))).await;
+    assert_eq!(entry["value"]["text"], "Ada Lovelace");
+    assert_eq!(entry["versions"][0]["op"], "put");
+    let (_, log) = pithos_call(&path, TOKEN, "log", Some(json!({"store": "kv", "limit": 1}))).await;
+    assert_eq!(log["records"].as_array().unwrap().len(), 1);
+    let (status, error) = pithos_call(&path, TOKEN, "log", Some(json!({"store": "../kv"}))).await;
+    assert!(status == StatusCode::BAD_REQUEST && error["error"].as_str().unwrap().contains("Unknown PITHOS store"), "{error}");
+}
+#[tokio::test] async fn pithos_tools_check_token_and_backend() {
+    let (_dir, sqlite) = sqlite();
+    let calls = [("overview", None), ("entries", Some(json!({"store": "kv", "namespace": "n"}))), ("entry", Some(json!({"store": "kv", "namespace": "n", "key": "k"}))), ("log", Some(json!({"store": "kv"})))];
+    for (tool, request) in calls {
+        assert_eq!(pithos_call(&fixtures(), "wrong", tool, request.clone()).await.0, StatusCode::UNAUTHORIZED, "{tool}");
+        let expected = if request.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK };
+        let (status, json) = pithos_call(&sqlite, TOKEN, tool, request).await;
+        assert_eq!(status, expected, "{tool}");
+        assert!(json.is_null() || json["error"].as_str().unwrap().contains("PITHOS"), "{json}");
+    }
+}

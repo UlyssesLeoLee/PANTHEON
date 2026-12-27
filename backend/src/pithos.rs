@@ -4,6 +4,7 @@
 //! nothing is guessed, repaired or skipped.
 
 use crate::{ApiError, Column, QueryResponse, Schema, TableInfo};
+use serde::Serialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io::Read, path::{Path, PathBuf}};
 
@@ -19,7 +20,7 @@ const GRAMMAR: &str = r#"Supported: SELECT * | key | value FROM "<store>/<namesp
 type Entries = BTreeMap<String, Vec<u8>>;
 type Namespaces = BTreeMap<String, Entries>;
 
-struct Store { name: String, path: PathBuf }
+pub(crate) struct Store { pub name: String, pub path: PathBuf }
 
 /// True when the path has the extension `wal`, in any letter case.
 pub fn is_wal_name(path: &Path) -> bool {
@@ -77,17 +78,17 @@ fn cell(value: &[u8]) -> Value {
     Value::String(std::str::from_utf8(value).map_or_else(|_| format!("[BLOB {} bytes]", value.len()), str::to_string))
 }
 
-fn root_label(root: &Path) -> String {
+pub(crate) fn root_label(root: &Path) -> String {
     root.file_name().map_or_else(|| root.display().to_string(), |name| name.to_string_lossy().into_owned())
 }
 
-fn file_error(path: &Path, reason: impl std::fmt::Display) -> ApiError {
+pub(crate) fn file_error(path: &Path, reason: impl std::fmt::Display) -> ApiError {
     ApiError::Database(format!("{}: {reason}", path.display()))
 }
 
 // ---- Store discovery ----
 
-fn discover(root: &Path) -> Result<Vec<Store>, ApiError> {
+pub(crate) fn discover(root: &Path) -> Result<Vec<Store>, ApiError> {
     let metadata = fs::metadata(root).map_err(|e| file_error(root, e))?;
     if !metadata.is_dir() { return Ok(vec![store(root.to_path_buf())]); }
     let stores = list_stores(root)?;
@@ -129,57 +130,83 @@ fn find_table(root: &Path, table: &str) -> Result<Entries, ApiError> {
 // ---- WAL decoding ----
 
 fn load(path: &Path, max_bytes: u64) -> Result<Namespaces, ApiError> {
+    replay(&read_file(path, max_bytes)?).map_err(|damage| file_error(path, damage))
+}
+
+pub(crate) fn read_file(path: &Path, max_bytes: u64) -> Result<Vec<u8>, ApiError> {
     let file = fs::File::open(path).map_err(|e| file_error(path, e))?;
     let mut bytes = Vec::new();
     // Reading one byte past the limit also catches a file that grows while it is read.
     file.take(max_bytes + 1).read_to_end(&mut bytes).map_err(|e| file_error(path, e))?;
     if bytes.len() as u64 > max_bytes { return Err(file_error(path, format!("WAL file exceeds the {max_bytes} byte limit"))); }
-    replay(&bytes).map_err(|reason| file_error(path, reason))
+    Ok(bytes)
 }
 
-fn replay(bytes: &[u8]) -> Result<Namespaces, String> {
+fn replay(bytes: &[u8]) -> Result<Namespaces, Damage> {
     let mut live = Namespaces::new();
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        let rest = &bytes[cursor..];
-        let at = |reason: &str| format!("{reason} at byte {cursor}");
-        if rest.len() < 12 { return Err(at("truncated WAL entry")); }
-        if &rest[..4] != MAGIC { return Err(at("invalid WAL magic")); }
-        let length = read_u32(rest, 4);
-        if length > MAX_PAYLOAD { return Err(at("oversized WAL entry")); }
-        if rest.len() - 12 < length { return Err(at("truncated WAL entry")); }
-        let payload = &rest[8..8 + length];
-        if read_u32(rest, 8 + length) != crc32(payload) as usize { return Err(at("WAL checksum mismatch")); }
-        apply(&mut live, payload).map_err(at)?;
-        cursor += 12 + length;
+    for record in records(bytes) {
+        let record = record?;
+        if !record.delete {
+            live.entry(record.namespace.into()).or_default().insert(record.key.into(), record.value.to_vec());
+        } else if let Some(entries) = live.get_mut(record.namespace) {
+            entries.remove(record.key);
+            if entries.is_empty() { live.remove(record.namespace); }
+        }
     }
     Ok(live)
 }
 
-fn apply(live: &mut Namespaces, payload: &[u8]) -> Result<(), &'static str> {
+/// One intact operation; its frame occupies the bytes `offset..end`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Record<'a> { pub offset: usize, pub end: usize, pub delete: bool, pub namespace: &'a str, pub key: &'a str, pub value: &'a [u8] }
+
+/// The first unreadable frame. Everything before `offset` is intact.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Damage { pub offset: usize, pub reason: &'static str }
+
+impl std::fmt::Display for Damage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "{} at byte {}", self.reason, self.offset) }
+}
+
+/// Decodes frames in log order and stops after the first damaged one.
+pub(crate) fn records(bytes: &[u8]) -> impl Iterator<Item = Result<Record<'_>, Damage>> {
+    let mut cursor = 0;
+    std::iter::from_fn(move || {
+        if cursor >= bytes.len() { return None; }
+        let offset = cursor;
+        let record = decode(bytes, offset).map_err(|reason| Damage { offset, reason });
+        cursor = record.as_ref().map_or(bytes.len(), |record| record.end);
+        Some(record)
+    })
+}
+
+fn decode(bytes: &[u8], offset: usize) -> Result<Record<'_>, &'static str> {
+    let rest = &bytes[offset..];
+    if rest.len() < 12 { return Err("truncated WAL entry"); }
+    if &rest[..4] != MAGIC { return Err("invalid WAL magic"); }
+    let length = read_u32(rest, 4);
+    if length > MAX_PAYLOAD { return Err("oversized WAL entry"); }
+    if rest.len() - 12 < length { return Err("truncated WAL entry"); }
+    let payload = &rest[8..8 + length];
+    if read_u32(rest, 8 + length) != crc32(payload) as usize { return Err("WAL checksum mismatch"); }
     if payload.len() < RECORD_HEADER { return Err("corrupt record: too short"); }
     let namespace_length = u16::from_le_bytes([payload[1], payload[2]]) as usize;
     let key_length = read_u32(payload, 3);
     let value_length = read_u32(payload, 7);
     let total = [namespace_length, key_length, value_length].iter().try_fold(RECORD_HEADER, |sum, part| sum.checked_add(*part));
     if total != Some(payload.len()) { return Err("corrupt record: length mismatch"); }
-    let (namespace, rest) = payload[RECORD_HEADER..].split_at(namespace_length);
-    let (key, value) = rest.split_at(key_length);
+    let (namespace, tail) = payload[RECORD_HEADER..].split_at(namespace_length);
+    let (key, value) = tail.split_at(key_length);
     let namespace = std::str::from_utf8(namespace).map_err(|_| "corrupt record: namespace is not UTF-8")?;
     let key = std::str::from_utf8(key).map_err(|_| "corrupt record: key is not UTF-8")?;
     if namespace.is_empty() || key.is_empty() { return Err("corrupt record: empty namespace or key"); }
-    match payload[0] {
-        1 => { live.entry(namespace.into()).or_default().insert(key.into(), value.to_vec()); }
-        2 if value.is_empty() => {
-            if let Some(entries) = live.get_mut(namespace) {
-                entries.remove(key);
-                if entries.is_empty() { live.remove(namespace); }
-            }
-        }
+    let delete = match payload[0] {
+        1 => false,
+        2 if value.is_empty() => true,
         2 => return Err("corrupt record: delete carries a value"),
         _ => return Err("corrupt record: unknown operation"),
-    }
-    Ok(())
+    };
+    Ok(Record { offset, end: offset + 12 + length, delete, namespace, key, value })
 }
 
 fn read_u32(bytes: &[u8], at: usize) -> usize {
@@ -309,18 +336,18 @@ impl Parser {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::io::Write;
 
-    fn frame(payload: &[u8]) -> Vec<u8> {
+    pub(crate) fn frame(payload: &[u8]) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
         out.extend((payload.len() as u32).to_le_bytes());
         out.extend(payload);
         out.extend(crc32(payload).to_le_bytes());
         out
     }
-    fn record(op: u8, namespace: &[u8], key: &[u8], value: &[u8]) -> Vec<u8> {
+    pub(crate) fn record(op: u8, namespace: &[u8], key: &[u8], value: &[u8]) -> Vec<u8> {
         let mut out = vec![op];
         out.extend((namespace.len() as u16).to_le_bytes());
         out.extend((key.len() as u32).to_le_bytes());

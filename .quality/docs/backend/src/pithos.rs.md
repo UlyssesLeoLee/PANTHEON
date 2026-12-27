@@ -2,11 +2,11 @@
 
 Source: `backend/src/pithos.rs`
 
-Source-SHA256: `d385cfb4152e0f1ab368ea01820f639c6ae4f86a348a7b097e97222718942e11`
+Source-SHA256: `a880fd01dbdcb40ffd49821f5722b74dd10cd547a53ea46fcac7f10ad4bc57c7`
 
 ## Responsibility
 
-`pithos.rs` is the read-only adapter that lets the PANTHEON workbench browse a PITHOS (PolyDB V1) key-value or document store through the same `Schema` and `QueryResponse` JSON contracts that the SQLite backend uses. The frontend needs no change.
+`pithos.rs` is the read-only adapter that lets the PANTHEON workbench browse a PITHOS (PolyDB V1) key-value or document store through the same `Schema` and `QueryResponse` JSON contracts that the SQLite backend uses. PITHOS-native features live in `pithos_tools.rs`, which reuses the discovery and frame decoding of this module.
 
 - **Store discovery.** The configured root is either one `*.wal` file or a directory. A directory that holds no `*.wal` file itself but whose `data` subdirectory holds one resolves to that `data` subdirectory. Every regular file with the extension `wal` (case-insensitive, non-recursive) is one store. The store name is the file stem, for example `kv` for `kv.wal` and `document` for `document.wal`. Resolution and discovery run on every request, so data written after PANTHEON starts becomes visible without a restart.
 - **WAL decoding.** The adapter decodes the PITHOS append-only log itself. Each request reads the whole file into memory with a read-only handle, replays it, and keeps the live `(namespace, key) -> value` map. It never opens a file for append, never creates a file or directory, and never calls the PITHOS engine, so a typo in the configured path cannot create data and a running PITHOS process is never disturbed.
@@ -44,6 +44,8 @@ predicate  := key = 'text'                   point lookup, '' escapes a quote
 - A value cell is a JSON string when the bytes are valid UTF-8, otherwise the text `[BLOB <n> bytes]`.
 - The row cap is `requested_limit.unwrap_or(200).clamp(1, 1000)`, the same rule as the SQLite backend. A SQL `LIMIT n` can only lower it. `truncated` is true only when more matching rows exist and the row cap, not a SQL `LIMIT`, stopped the result.
 - Errors: grammar violations, unknown tables (the message lists the available tables), unknown columns, `LIKE` patterns without exactly one trailing `%`, and `LIMIT` values that are not non-negative integers return `ApiError::Unsupported`. I/O failures, oversized files and WAL corruption return `ApiError::Database`.
+
+**Crate-internal.** `discover`, `read_file`, `file_error` and `records` are shared with `pithos_tools.rs`. `records` yields borrowed `Record`s in log order and ends after the first `Damage { offset, reason }`; `replay` turns that damage into the error of the whole request.
 
 **Invariants.** No write path exists in the module. A query never builds a file path from query text, because tables are resolved against the discovered stores. Calls are stateless and safe to run concurrently.
 
