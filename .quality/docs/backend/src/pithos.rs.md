@@ -2,7 +2,7 @@
 
 Source: `backend/src/pithos.rs`
 
-Source-SHA256: `c4e761ad8c3a6b565bd13a11521c654340e2ab3435e993c2215324dd7e42a528`
+Source-SHA256: `d385cfb4152e0f1ab368ea01820f639c6ae4f86a348a7b097e97222718942e11`
 
 ## Responsibility
 
