@@ -3,10 +3,12 @@
 Starts the PANTHEON API and frontend in two windows and prints a random API token.
 .PARAMETER DbPath
 SQLite file, PITHOS data directory or *.wal file. Default: E:\PITHOS\data, E:\PITHOS, then the built-in demo.
+.PARAMETER PithosDemo
+Creates and opens the sample PITHOS data directory. Ignored when DbPath is given.
 .PARAMETER Lean
 Uses less memory: one compiler job and a 1 GB Node.js heap.
 #>
-param([string]$DbPath, [switch]$Lean)
+param([string]$DbPath, [switch]$PithosDemo, [switch]$Lean)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -17,6 +19,13 @@ foreach ($port in 8788, 3000) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "Port $port is already in use" }
 }
 
+if (-not $DbPath -and $PithosDemo) {
+    $DbPath = Join-Path $root 'data\pithos-demo'
+    if (-not (Test-Path $DbPath)) {
+        python (Join-Path $PSScriptRoot 'create_pithos_demo.py')
+        if ($LASTEXITCODE -ne 0) { throw 'Could not create the PITHOS demo (Python 3 is required)' }
+    }
+}
 if (-not $DbPath) {
     $DbPath = 'E:\PITHOS\data', 'E:\PITHOS' | Where-Object { Test-Path $_ } | Select-Object -First 1
 }

@@ -3,6 +3,7 @@ node_modules/
 out/
 target/
 data/*.db
+data/pithos-demo/
 *.tsbuildinfo
 .env
 .env.local
