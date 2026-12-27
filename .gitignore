@@ -3,6 +3,7 @@ node_modules/
 out/
 target/
 data/*.db
+*.tsbuildinfo
 .env
 .env.local
 *.log
