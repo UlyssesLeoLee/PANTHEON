@@ -2,13 +2,15 @@
 .SYNOPSIS
 Starts the PANTHEON API and frontend in two windows and prints a random API token.
 .PARAMETER DbPath
-SQLite file, PITHOS data directory or *.wal file. Default: E:\PITHOS\data, E:\PITHOS, then the built-in demo.
+SQLite file, PITHOS data directory, *.wal file or postgres:// URL of a local server. Default: E:\PITHOS\data, E:\PITHOS, then the built-in demo.
 .PARAMETER PithosDemo
 Creates and opens the sample PITHOS data directory. Ignored when DbPath is given.
+.PARAMETER AllowWrite
+Enables editing for a SQLite database. Everything is read-only without it.
 .PARAMETER Lean
 Uses less memory: one compiler job and a 1 GB Node.js heap.
 #>
-param([string]$DbPath, [switch]$PithosDemo, [switch]$Lean)
+param([string]$DbPath, [switch]$PithosDemo, [switch]$AllowWrite, [switch]$Lean)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
@@ -36,7 +38,8 @@ if (-not $DbPath) {
         if ($LASTEXITCODE -ne 0) { throw 'Could not create the demo database (Python 3 is required)' }
     }
 }
-$DbPath = (Resolve-Path $DbPath).ProviderPath
+$postgres = $DbPath -match '^postgres(ql)?://'
+if (-not $postgres) { $DbPath = (Resolve-Path $DbPath).ProviderPath }
 
 $frontend = Join-Path $root 'frontend'
 if (-not (Test-Path (Join-Path $frontend 'node_modules\.bin\next.cmd'))) {
@@ -51,7 +54,7 @@ $random.Dispose()
 $token = -join ($bytes | ForEach-Object { $_.ToString('x2') })
 
 # The new windows inherit these variables; the caller's own values are restored afterwards.
-$variables = @{ PANTHEON_DB_PATH = $DbPath; PANTHEON_API_TOKEN = $token; PANTHEON_UI_ORIGIN = 'http://localhost:3000'; PANTHEON_API_BIND = '127.0.0.1:8788' }
+$variables = @{ PANTHEON_DB_PATH = $DbPath; PANTHEON_API_TOKEN = $token; PANTHEON_UI_ORIGIN = 'http://localhost:3000'; PANTHEON_API_BIND = '127.0.0.1:8788'; PANTHEON_ALLOW_WRITE = $(if ($AllowWrite) { '1' } else { '0' }) }
 if ($Lean) { $variables.CARGO_BUILD_JOBS = '1'; $variables.NODE_OPTIONS = '--max-old-space-size=1024' }
 $previous = @{}
 $shell = (Get-Process -Id $PID).Path
@@ -67,7 +70,8 @@ try {
     foreach ($name in $previous.Keys) { [Environment]::SetEnvironmentVariable($name, $previous[$name]) }
 }
 
-Write-Host "Database: $DbPath"
+Write-Host "Database: $($DbPath -replace '(://[^:/@]*):[^@]*@', '$1:***@')"
+if ($AllowWrite) { Write-Host 'Writing is ENABLED for this database' -ForegroundColor Yellow }
 Write-Host 'UI:       http://localhost:3000'
 Write-Host 'API:      http://127.0.0.1:8788'
 Write-Host "Token:    $token"
