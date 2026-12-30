@@ -9,7 +9,7 @@ const TOKEN: &str = "0123456789abcdef01234567";
 const ORIGIN: &str = "http://localhost:3000";
 
 fn app(path: &Path) -> Router {
-    router(AppState { backend: Backend::detect(path).unwrap(), api_token: TOKEN.into() }, ORIGIN)
+    router(AppState { backend: Backend::detect(path).unwrap(), api_token: TOKEN.into(), writable: false }, ORIGIN)
 }
 fn fixtures() -> PathBuf { Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pithos") }
 fn sqlite() -> (tempfile::TempDir, PathBuf) {
@@ -102,7 +102,7 @@ async fn query(path: &Path, sql: &str) -> (StatusCode, Value) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
-    let state = AppState { backend: Backend::detect(&path).unwrap(), api_token: TOKEN.into() };
+    let state = AppState { backend: Backend::detect(&path).unwrap(), api_token: TOKEN.into(), writable: false };
     let server = tokio::spawn(async move { serve(listener, state, ORIGIN, async { let _ = stopped.await; }).await });
     let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
     stream.write_all(b"GET /health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n").await.unwrap();
@@ -164,4 +164,43 @@ async fn pithos_call(path: &Path, token: &str, tool: &str, request: Option<Value
         assert_eq!(status, expected, "{tool}");
         assert!(json.is_null() || json["error"].as_str().unwrap().contains("PITHOS"), "{json}");
     }
+}
+async fn send(path: &Path, writable: bool, token: &str, uri: &str, request: Value) -> (StatusCode, Value) {
+    let app = router(AppState { backend: Backend::detect(path).unwrap(), api_token: TOKEN.into(), writable }, ORIGIN);
+    let builder = if request.is_null() { Request::get(uri) } else { Request::post(uri) };
+    let response = app.oneshot(builder.header(header::AUTHORIZATION, format!("Bearer {token}")).header(header::CONTENT_TYPE, "application/json").body(Body::from(request.to_string())).unwrap()).await.unwrap();
+    (response.status(), body(response).await)
+}
+#[tokio::test] async fn table_endpoints_over_http() {
+    let (_dir, path) = sqlite();
+    assert_eq!(send(&path, false, TOKEN, "/api/info", Value::Null).await.1, json!({"kind":"sqlite","writable":false}));
+    let (status, details) = send(&path, false, TOKEN, "/api/details", json!({"table":"users"})).await;
+    assert_eq!((status, &details["columns"][0]["name"]), (StatusCode::OK, &json!("id")));
+    let (_, page) = send(&path, false, TOKEN, "/api/browse", json!({"table":"users"})).await;
+    assert_eq!(page, json!({"columns":["id","name"],"rows":[[1,"Ada"]],"truncated":false,"total":1}));
+    let (_, bound) = send(&path, false, TOKEN, "/api/query", json!({"sql":"SELECT name FROM users WHERE id=:id","params":{"id":1}})).await;
+    assert_eq!(bound["rows"], json!([["Ada"]]));
+    for uri in ["/api/details", "/api/browse"] {
+        assert_eq!(send(&fixtures(), false, TOKEN, uri, json!({"table":"kv/app"})).await.0, StatusCode::BAD_REQUEST);
+    }
+}
+#[tokio::test] async fn writes_need_token_switch_and_sqlite() {
+    let (_dir, path) = sqlite();
+    let edit = json!({"table":"users","changes":[{"op":"insert","values":{"id":2,"name":"Bob"}}]});
+    let script = json!({"sql":"DELETE FROM users WHERE id=1","commit":true});
+    for (uri, request) in [("/api/edit", &edit), ("/api/execute", &script)] {
+        assert_eq!(send(&path, true, "wrong", uri, request.clone()).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(send(&path, false, TOKEN, uri, request.clone()).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(send(&fixtures(), true, TOKEN, uri, request.clone()).await.0, StatusCode::FORBIDDEN);
+    }
+    for uri in ["/api/info", "/api/details", "/api/browse"] {
+        let request = if uri == "/api/info" { Value::Null } else { json!({"table":"users"}) };
+        assert_eq!(send(&path, true, "wrong", uri, request).await.0, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(query(&path, "SELECT * FROM users").await.1["rows"], json!([[1, "Ada"]]));
+    assert_eq!(send(&path, true, TOKEN, "/api/edit", edit).await, (StatusCode::OK, json!({"applied":1})));
+    assert_eq!(send(&path, true, TOKEN, "/api/execute", script).await.1["statements"][0]["affected"], 1);
+    assert_eq!(query(&path, "SELECT * FROM users").await.1["rows"], json!([[2, "Bob"]]));
+    let large = json!({"sql": format!("SELECT '{}'", "x".repeat(3 << 20))});
+    assert_eq!(send(&path, true, TOKEN, "/api/execute", large).await.0, StatusCode::OK);
 }

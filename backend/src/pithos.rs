@@ -38,7 +38,7 @@ pub fn inspect(root: &Path) -> Result<Schema, ApiError> {
     let mut tables = Vec::new();
     for store in discover(root)? {
         for namespace in load(&store.path, MAX_WAL_BYTES)?.into_keys() {
-            tables.push(TableInfo { name: format!("{}/{namespace}", store.name), columns: columns(), foreign_keys: Vec::new() });
+            tables.push(TableInfo { name: format!("{}/{namespace}", store.name), columns: columns(), foreign_keys: Vec::new(), view: false, sql_name: None });
         }
     }
     Ok(Schema { database: format!("PITHOS · {}", root_label(root)), tables })

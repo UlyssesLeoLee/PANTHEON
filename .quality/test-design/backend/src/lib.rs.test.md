@@ -2,7 +2,7 @@
 
 Source: `backend/src/lib.rs`
 
-Source-SHA256: `46ed5f2c6ad2906e316912aa9e35244f995359709715cbb9a6fcc1fcc99b4244`
+Source-SHA256: `5d332314d0d3bd5f6227e4d2de8ebba058864b6fd1608898f9177242bdac9fbf`
 
 ## Test Strategy
 
@@ -31,6 +31,11 @@ Three levels. (1) Inline unit tests in `backend/src/lib.rs` for private helpers 
 | TC-017 | `/api/schema` against a PITHOS directory whose `kv.wal` holds a truncated frame | 400 and an error message that names `kv.wal`; the corrupt data is never skipped | `backend/tests/api_http.rs::pithos_corruption_is_reported_over_http` |
 | TC-018 | The four `/api/pithos/*` routes against the golden fixtures, including a path-like store name | Documented JSON fields, and 400 for the unknown store | `backend/tests/api_http.rs::pithos_tools_over_http` |
 | TC-019 | The same routes with a wrong token and on a SQLite backend | 401; then `null` for the overview and 400 for the others | `backend/tests/api_http.rs::pithos_tools_check_token_and_backend` |
+| TC-020 | `PANTHEON_ALLOW_WRITE` empty, `0`, `1`, `yes`, and `1` with PITHOS or PostgreSQL | Off, off, on, error, error | `backend/src/lib.rs::tests::settings_enable_writing_for_sqlite_only` |
+| TC-021 | Repeated, hostile, missing and positional parameters | Bound as data; 400 naming the parameter; 400 | `backend/src/lib.rs::tests::named_parameters_are_bound` |
+| TC-022 | Implicit and composite foreign keys, a broken view, integers around 2^53 | Keys resolved, view listed without columns, large integer as text | `backend/src/lib.rs::tests::views_implicit_keys_and_large_integers` |
+| TC-023 | `info`, `details`, `browse` and `query` with parameters over HTTP; PITHOS backend | Documented JSON; 400 on PITHOS | `backend/tests/api_http.rs::table_endpoints_over_http` |
+| TC-024 | `edit` and `execute` with a wrong token, writing disabled, PITHOS, then allowed; a 3 MiB script | 401, 403, 403 without any change, then applied; accepted | `backend/tests/api_http.rs::writes_need_token_switch_and_sqlite` |
 
 ## Boundary & Failure Cases
 

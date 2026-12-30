@@ -2,7 +2,7 @@
 
 Source: `backend/src/pithos.rs`
 
-Source-SHA256: `a880fd01dbdcb40ffd49821f5722b74dd10cd547a53ea46fcac7f10ad4bc57c7`
+Source-SHA256: `6d85c0045cc6c0352717631e21f5223f58728823472b2443e88610cefb9c13b0`
 
 ## Test Strategy
 
