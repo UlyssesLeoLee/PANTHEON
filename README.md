@@ -8,7 +8,12 @@
 
 ## 已实现（可运行）
 
-- Next.js 16 / React 19 前端：数据库总览、SQL 编辑器、结果网格、基础 ER 图、表定义书、CSV 及 Markdown 导出。
+- **SQL 工作台**：表名、别名、字段、CTE 补全（Ctrl+Space），格式化，`:name` 命名参数，多语句执行，执行计划，历史，结果筛选与两次结果对比，导出 CSV / Excel / INSERT。
+- **查询设计器**：选表和字段，按外键自动生成连接条件，支持条件、汇总、排序。
+- **表编辑器**：服务端筛选、排序、分页；字段、索引、双向外键、DDL、SQL 模板；CSV 导入与测试数据生成。
+- **ER 图**：自动布局、拖动、缩放，导出 SVG / PNG，生成 SQLite / PostgreSQL / MySQL 的 DDL 草稿。
+- **表定义书**：导出 Excel / Markdown；全部表数据导出为 CSV 压缩包。
+- **PostgreSQL 只读连接**（仅限本机，见下文）。**SQLite 写入**默认关闭，见「开启写入」。
 - Rust/Axum API：**SQLite** 实际数据库元数据读取、外键读取、单条只读查询、行数上限 1000、5 秒 SQLite progress 超时、Bearer Token、回环地址默认监听。
 - **PITHOS 原生只读支持**：直接读取 PITHOS（PolyDB V1）的 KV / Document WAL 存储，把每个 `<存储>/<命名空间>` 映射为一张表，并提供专用的「PITHOS 数据」页面。见下文「PITHOS 原生支持」。
 - Tauri 2 桌面外壳源文件（**未打包验证**）；SQL API **需要单独启动**，桌面安装包/sidecar 未集成。
@@ -16,7 +21,7 @@
 
 ## 尚未实现（仅设计）
 
-PostgreSQL/MySQL/SQL Server/Oracle 驱动、PITHOS 关系型（实验性 Turso worker）数据、DDL 生成或执行、结构对比/迁移审批、AI Provider、GitGit 对接、多人协作、ER 拖拽与大规模自动布局、密钥保险库、严格生产审计日志、原生安装包。上述功能见 `docs/` 及 `docs/10_实现状态与差距分析.md`。禁止以 MVP 作为生产变更执行工具。
+MySQL/SQL Server/Oracle 驱动、PostgreSQL 写入与远程加密连接、PITHOS 关系型（实验性 Turso worker）数据、手动事务、存储过程调试、结构对比/迁移审批、AI Provider、GitGit 对接、多人协作、在 ER 图中编辑模型、密钥保险库、严格生产审计日志、原生安装包。上述功能见 `docs/` 及 `docs/10_实现状态与差距分析.md`。禁止以 MVP 作为生产变更执行工具。
 
 ## 本地启动（Windows PowerShell）
 
@@ -28,6 +33,8 @@ PostgreSQL/MySQL/SQL Server/Oracle 驱动、PITHOS 关系型（实验性 Turso w
 .\scripts\start-dev.ps1
 .\scripts\start-dev.ps1 -DbPath E:\PITHOS\data
 .\scripts\start-dev.ps1 -PithosDemo              # 生成并打开 PITHOS 示例数据
+.\scripts\start-dev.ps1 -DbPath .\data\pantheon-demo.db -AllowWrite   # 允许修改 SQLite 数据
+.\scripts\start-dev.ps1 -DbPath postgres://user@localhost:5432/mydb       # 密码放在 PGPASSWORD
 .\scripts\start-dev.ps1 -DbPath .\data\pantheon-demo.db -Lean
 ```
 
@@ -54,6 +61,18 @@ npm run dev
 浏览 `http://localhost:3000`，点「连接设置」，API 默认 `http://127.0.0.1:8788`，输入与后端环境变量一致的 token，点击连接。API 不支持在 UI 中更改数据库文件：修改 `PANTHEON_DB_PATH` 后重启 API。
 
 **重要：** Token 应由密码管理器或安全随机数生成工具提供，不要使用上述示例字符串处理真实数据。示例数据库包含虚构演示数据。
+
+## 开启写入（仅 SQLite）
+
+默认只读。用 `-AllowWrite` 启动，或设置 `PANTHEON_ALLOW_WRITE=1`，界面顶部会显示 `WRITE ENABLED`。PostgreSQL 和 PITHOS 不支持写入，同时设置会拒绝启动。
+
+- **表格编辑、CSV 导入、写入测试数据**：一次保存是一个事务，任何一行失败就全部不保存。只能修改有主键的表。保存时会核对原值，别人改过的行不会被覆盖。
+- **SQL 脚本**：先「预演写入」（执行后回滚，显示每条语句的影响行数），再「提交到数据库」。脚本中不能使用 `ATTACH`、`PRAGMA`、`BEGIN`/`COMMIT`、`VACUUM`。
+- 没有撤销功能，重要数据请先备份数据库文件。
+
+## PostgreSQL（只读）
+
+`PANTHEON_DB_PATH` 使用 `postgres://用户@localhost:端口/数据库`，密码建议放在 `PGPASSWORD`。每次请求使用独立的只读事务，语句超时 5 秒。连接未加密，因此只接受本机地址；远程服务器请使用 SSH 隧道。已在 PostgreSQL 18 上测试。`public` 以外的表显示为 `schema.table`。
 
 ## PITHOS 原生支持
 
@@ -96,11 +115,14 @@ cd frontend
 npm install
 npx playwright install chromium
 npm run lint
+npm run test:unit
 npm run build
 npm run test:e2e
 ```
 
-Playwright 测试默认不需要 API，通过前端预览态测量 UI；Rust 单测在隔离的临时 SQLite 文件中运行。**当前交付环境未提供 cargo，故未实际执行 Rust 编译/UT；npm 网络安装超时，故未执行 Next 编译/E2E。所有测试状态保持未执行。**
+Playwright 测试默认不需要 API。会修改数据的几项只在设置 `PANTHEON_E2E_API` 和 `PANTHEON_E2E_TOKEN` 后运行，请指向示例库副本并开启写入。Rust 单测使用临时 SQLite 文件；PostgreSQL 测试需要 `PANTHEON_TEST_PG_URL` 指向可写的测试库，未设置时跳过。
+
+2026-12-30 在 Windows 11 上的结果见 `docs/10_实现状态与差距分析.md`。
 
 ## Tauri 桌面壳
 
@@ -122,8 +144,8 @@ PANTHEON_Workspace/
 ## 安全注意
 
 - 仅绑定 `127.0.0.1`；请勿将开发 API 暴露给公网。
-- 服务端通过 SQLite 只读连接及 `PRAGMA query_only=ON` 执行查询，但此 MVP 不提供完整 SQL 沙箱；不要打开不可信 SQLite 数据库或运行不可信 SQL。
-- CSV/Markdown 导出仅在浏览器本地完成；API 无导出接口。导入非受信任 CSV 到电子表格软件时应注意公式注入风险。
+- 查询始终通过 SQLite 只读连接及 `PRAGMA query_only=ON` 执行，与写入接口分开，但此 MVP 不提供完整 SQL 沙箱；不要打开不可信 SQLite 数据库或运行不可信 SQL。
+- 导出仅在浏览器本地完成；API 无导出接口。SQL 历史保存在浏览器 localStorage（30 天），可能含有敏感数据，可在界面中清空。导入非受信任 CSV 到电子表格软件时应注意公式注入风险。
 - 因前端无 Token 持久化，每次刷新页面需重新连接。生产环境需进一步加固日志、CSP、鉴权、数据脱敏和来源校验。
 
 MIT 代码许可证适用于本包新编写的示例实现；第三方依赖遵循各自许可证。已有设计文档为用户项目资料。
