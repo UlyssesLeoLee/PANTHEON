@@ -1,0 +1,9 @@
+export type Column={name:string;data_type:string;not_null:boolean;primary_key:boolean};
+export type ForeignKey={from:string;to_table:string;to:string;group?:number};
+export type DbTable={name:string;columns:Column[];foreign_keys:ForeignKey[];view?:boolean;sql_name?:string};
+export type Schema={database:string;tables:DbTable[]};
+export type QueryResult={columns:string[];rows:unknown[][];truncated:boolean};
+export type BrowsePage=QueryResult&{total:number|null};
+export type Details={name:string;columns:Column[];defaults:(string|null)[];indexes:{name:string;unique:boolean;columns:string[]}[];foreign_keys:ForeignKey[];referenced_by:{table:string;from:string;to:string}[];ddl:string|null};
+export type Info={kind:"sqlite"|"pithos"|"postgres";writable:boolean};
+export type Call=<T>(path:string,body?:unknown)=>Promise<T>;
